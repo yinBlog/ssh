@@ -18,6 +18,7 @@
 - 🛡️ **主机指纹校验** —— 首次连接确认并记住主机指纹(TOFU),指纹变化时警告,防范中间人攻击
 - 🔐 **凭据加密** —— 保存的密码 / 私钥口令用系统级加密(Windows DPAPI)落盘
 - ⌨️ **keyboard-interactive** —— 兼容需要交互式认证的服务器
+- 💻 **命令行入口** —— `ssh-studio list` 列出已保存主机,`ssh-studio <主机名>` 直接打开会话;应用已运行时在现有窗口中新开标签
 
 ## 安装与运行
 
@@ -40,6 +41,24 @@ npm start
 4. 连接后,标签栏右侧的 **文件** / **隧道** 按钮打开 SFTP 和端口转发。
 5. 断线后终端底部会出现提示条,按 **Enter** 或点「重新连接」即可重连,之前的输出仍可回看。
 6. 标签页的 **✕**、鼠标中键或 `Ctrl+Shift+W` 关闭并断开会话。
+
+### 命令行
+
+在项目目录执行一次 `npm link`(或 `npm i -g .`)后即可在任意终端使用 `ssh-studio`;不想全局安装时可用 `npm run cli -- <参数>`。
+
+```bash
+ssh-studio                      # 启动界面
+ssh-studio list                 # 列出已保存主机(不打开窗口);--json 输出 JSON
+ssh-studio prod                 # 按名称连接已保存主机(不区分大小写),也可写它的地址
+ssh-studio root@10.0.0.5:2222   # 连接临时地址(不保存),无凭据时在窗口中询问密码
+ssh-studio prod -p 2200 -l admin -i ~/.ssh/id_ed25519   # 覆盖端口 / 用户名 / 私钥
+ssh-studio --help
+```
+
+- 应用已在运行时,命令不会再开一个窗口,而是在现有窗口中新开会话标签(应用改为单实例)。
+- `list` 只输出名称、地址和认证方式,不会输出密码或口令。
+- 名称拼错时命令会报错并列出已保存的名称;要连接未保存的短主机名,请写成 `用户@主机名`。
+- 开发时也可以直接 `npx electron . <参数>`;打包后的可执行文件同样接受这些参数。
 
 ### 快捷键
 
@@ -70,14 +89,19 @@ npm start
 ## 项目结构
 
 ```
+bin/
+  ssh-studio.js        `ssh-studio` 命令(npm link 后可用)
 src/
   main.js              主进程:窗口、主机持久化、ssh2 连接管理
+  cli.js               命令行参数解析、主机匹配、list 输出(不依赖 Electron)
   preload.js           安全桥接(contextBridge 暴露 window.sshBridge)
   renderer/
     index.html         界面结构
     styles.css         样式
     renderer.js        界面逻辑、xterm 终端、标签、SFTP、隧道
   lib/                 校验 / 错误处理 / 日志模块(尚未接入,见 DEVELOPMENT.md)
+test/
+  cli.test.js          命令行解析的单元测试(npm test)
 docs/
   screenshot.png       README 截图
 ```

@@ -1322,4 +1322,11 @@ api.onWinState(({ maximized }) => {
   if (Number(settings.fontSize)) fontSize = Number(settings.fontSize);
   updateEmptyState();
   await refreshHosts();
+  // 命令行入口(ssh-studio <主机>):主进程在渲染进程就绪后投递要打开的会话
+  api.onCliOpen(({ host, error }) => {
+    if (error) { toast(error, true); return; }
+    if (host.id) selectHost(host.id);
+    connectHost(host);
+  });
+  api.cliReady();
 })();

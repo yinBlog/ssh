@@ -6,6 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const crypto = require('crypto');
 const { Client } = require('ssh2');
+const cli = require('./cli');
 
 // ---------------------------------------------------------------------------
 // 连接前 TCP 预检:先确认目标 host:port 可达,避免把网络问题
@@ -168,6 +169,9 @@ function createWindow() {
     },
   });
 
+  // 页面(重新)加载期间暂停投递命令行请求,等渲染进程再次发出 cli:ready
+  rendererReady = false;
+  mainWindow.webContents.on('did-start-loading', () => { rendererReady = false; });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // 仅在 `npm run dev`(--dev)或设置 SSH_STUDIO_DEVTOOLS=1 时自动打开开发者工具
   if (process.argv.includes('--dev') || process.env.SSH_STUDIO_DEVTOOLS === '1') {
@@ -197,19 +201,112 @@ ipcMain.on('win:maximize', () => {
 });
 ipcMain.on('win:close', () => mainWindow && mainWindow.close());
 
-app.whenReady().then(() => {
-  // 去掉 Electron 默认菜单:它的隐藏快捷键(Ctrl+R 重载、Ctrl+W 关闭窗口、Ctrl+= 缩放等)
-  // 会抢走终端里常用的按键(如 bash 的 Ctrl+R 反向搜索、Ctrl+W 删除单词)。
-  // macOS 保留一个最小的编辑菜单,保证输入框里的复制粘贴可用。
-  Menu.setApplicationMenu(process.platform === 'darwin'
-    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
-    : null);
-  statsIntervalMs = loadSettings().statsInterval || 5000;
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+// ---------------------------------------------------------------------------
+// 命令行入口:ssh-studio list / ssh-studio <主机> 等(解析逻辑见 src/cli.js)
+// ---------------------------------------------------------------------------
+if (process.env.SSH_STUDIO_USER_DATA) app.setPath('userData', process.env.SSH_STUDIO_USER_DATA);
+
+// 待渲染进程就绪后打开的会话(主机配置已含解密后的凭据)
+const cliQueue = [];
+let rendererReady = false;
+
+// 取出用户参数:打包后为 `ssh-studio.exe args`;开发态为 `electron [开关] <应用路径> args`,
+// 应用路径之前的都是给 Electron 的开关
+function userArgs(argv) {
+  if (!process.defaultApp) return argv.slice(1);
+  const i = argv.findIndex((a, k) => k > 0 && !a.startsWith('-'));
+  return i < 0 ? [] : argv.slice(i + 1);
+}
+
+function cliExit(code, text, toErr = false) {
+  if (text) (toErr ? process.stderr : process.stdout).write(text);
+  app.exit(code);
+}
+
+let cliOpts;
+try {
+  cliOpts = cli.parseArgs(userArgs(process.argv));
+} catch (e) {
+  if (!(e instanceof cli.CliError)) throw e;
+  cliOpts = null;
+  cliExit(1, `ssh-studio: ${e.message}\n`, true);
+}
+
+if (cliOpts) {
+  const rawHosts = () => cli.readHostsFile(hostsFile());
+  if (cliOpts.command === 'help') cliExit(0, cli.HELP);
+  else if (cliOpts.command === 'version') cliExit(0, `${app.getVersion()}\n`);
+  else if (cliOpts.command === 'list') cliExit(0, cli.formatList(rawHosts(), cliOpts.json));
+  else {
+    let ok = true;
+    if (cliOpts.command === 'connect') {
+      try { cli.resolveTarget(cliOpts, rawHosts()); } catch (e) {
+        if (!(e instanceof cli.CliError)) throw e;
+        ok = false;
+        cliExit(1, `ssh-studio: ${e.message}\n`, true);
+      }
+    }
+    // 单实例:应用已在运行时把参数交给它,在已有窗口中新开标签
+    if (ok && !app.requestSingleInstanceLock({ cli: cliOpts })) {
+      ok = false;
+      cliExit(0);
+    }
+    if (ok) {
+      if (cliOpts.command === 'connect') queueCliOpen(cliOpts);
+      startGui();
+    }
+  }
+}
+
+function queueCliOpen(opts) {
+  // 解密已保存凭据需要在 app ready 之后
+  app.whenReady().then(() => {
+    try {
+      const { host } = cli.resolveTarget(opts, loadHosts());
+      cliQueue.push({ host });
+    } catch (e) {
+      // 运行期间主机列表可能已变化
+      cliQueue.push({ error: e.message });
+    }
+    flushCliQueue();
   });
+}
+
+function flushCliQueue() {
+  if (!rendererReady || !mainWindow || mainWindow.isDestroyed()) return;
+  while (cliQueue.length) send('cli:open', cliQueue.shift());
+}
+
+ipcMain.on('cli:ready', () => { rendererReady = true; flushCliQueue(); });
+
+app.on('second-instance', (_e, argv, _cwd, data) => {
+  let opts = data && data.cli;
+  if (!opts) { try { opts = cli.parseArgs(userArgs(argv)); } catch { opts = null; } }
+  if (opts && opts.command === 'connect') queueCliOpen(opts);
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    app.whenReady().then(() => { if (!mainWindow || mainWindow.isDestroyed()) createWindow(); });
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
 });
+
+function startGui() {
+  app.whenReady().then(() => {
+    // 去掉 Electron 默认菜单:它的隐藏快捷键(Ctrl+R 重载、Ctrl+W 关闭窗口、Ctrl+= 缩放等)
+    // 会抢走终端里常用的按键(如 bash 的 Ctrl+R 反向搜索、Ctrl+W 删除单词)。
+    // macOS 保留一个最小的编辑菜单,保证输入框里的复制粘贴可用。
+    Menu.setApplicationMenu(process.platform === 'darwin'
+      ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
+      : null);
+    statsIntervalMs = loadSettings().statsInterval || 5000;
+    createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+}
 
 app.on('window-all-closed', () => {
   // 关闭所有 SSH 会话

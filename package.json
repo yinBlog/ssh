@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "description": "一个支持密钥与密码认证的图形化 SSH 连接工具",
   "main": "src/main.js",
+  "bin": {
+    "ssh-studio": "bin/ssh-studio.js"
+  },
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "rebuild": "electron-rebuild"
+    "rebuild": "electron-rebuild",
+    "cli": "node bin/ssh-studio.js",
+    "test": "node --test"
   },
   "author": "",
   "license": "Apache-2.0",
