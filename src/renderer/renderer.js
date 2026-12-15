@@ -1359,6 +1359,73 @@ api.onWinState(({ maximized }) => {
   b.title = maximized ? '还原' : '最大化';
 });
 
+// ---------------------------------------------------------------------------
+// AI 接入(MCP)说明面板
+// ---------------------------------------------------------------------------
+const mcpModal = $('mcp-modal');
+
+function renderMcpHosts() {
+  const ul = $('mcp-hosts');
+  ul.innerHTML = '';
+  const open = hosts.filter((h) => mcpLevelOf(h) !== 'off');
+  if (!open.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = '目前没有对 AI 开放的主机,AI 连上后也看不到任何主机。';
+    ul.appendChild(li);
+    return;
+  }
+  for (const h of open) {
+    const lvl = mcpLevelOf(h);
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = hostLabel(h);
+    const tag = document.createElement('span');
+    tag.className = `h-ai lvl-${lvl}`;
+    tag.textContent = MCP_LEVELS[lvl].short;
+    tag.title = MCP_LEVELS[lvl].warn;
+    li.append(name, tag);
+    if (!h.password && !h.privateKeyPath) {
+      const miss = document.createElement('span');
+      miss.className = 'mcp-hint';
+      miss.textContent = '未保存凭据';
+      li.appendChild(miss);
+    }
+    ul.appendChild(li);
+  }
+}
+
+function setMcpTab(which) {
+  document.querySelectorAll('.mcp-tab').forEach((b) => b.classList.toggle('active', b.dataset.mcpTab === which));
+  document.querySelectorAll('.mcp-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.mcpPane !== which));
+}
+
+async function openMcpGuide() {
+  const info = await api.mcpInfo();
+  $('mcp-code-cmd').textContent = info.claudeCode;
+  $('mcp-desktop-json').textContent = info.desktopJson;
+  $('mcp-desktop-path').textContent = info.desktopConfigPath;
+  $('mcp-audit').textContent = info.auditLog;
+  renderMcpHosts();
+  openOverlay(mcpModal);
+}
+
+$('tb-mcp').addEventListener('click', openMcpGuide);
+$('mcp-close').addEventListener('click', () => closeOverlay(mcpModal));
+document.querySelectorAll('.mcp-tab').forEach((b) => b.addEventListener('click', () => setMcpTab(b.dataset.mcpTab)));
+document.querySelectorAll('.mcp-copy').forEach((b) => b.addEventListener('click', () => {
+  api.clipboardWrite($(b.dataset.copy).textContent);
+  b.textContent = '已复制';
+  b.classList.add('done');
+  setTimeout(() => { b.textContent = '复制'; b.classList.remove('done'); }, 1500);
+}));
+const mcpOpen = async (which) => {
+  const err = await api.mcpOpen(which);
+  if (err) toast(err, true);
+};
+$('mcp-open-desktop').addEventListener('click', () => mcpOpen('desktop-config'));
+$('mcp-open-data').addEventListener('click', () => mcpOpen('data'));
+
 // 初始化
 (async () => {
   const settings = await api.getSettings();

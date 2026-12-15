@@ -65,7 +65,7 @@ ssh/
 - **弹窗栈**:所有弹窗通过 `openOverlay` / `closeOverlay` 管理,Esc 只关闭最上层并走它的取消逻辑。需要确认时用 `confirmDialog()`,不要用系统 `confirm` / `alert`。
 - **快捷键**:应用级快捷键集中在 `isAppShortcut()`,终端的 `attachCustomKeyEventHandler` 会把这些键让给应用。新增快捷键时注意不要占用终端常用键(如 `Ctrl+R`、`Ctrl+W`、`Ctrl+B`)。
 - **命令行入口**:主进程启动时先用 `src/cli.js` 解析参数。`list` / `--help` / `--version` 打印后直接退出,不建窗口;连接目标会先校验,再通过 `requestSingleInstanceLock` 转交给已运行的实例(`second-instance`)。要打开的会话排进队列,等渲染进程发出 `cli:ready` 后以 `cli:open` 事件投递,渲染进程调用已有的 `connectHost()` 打开标签。
-- **MCP 服务**:`ssh-studio mcp` 不建窗口、不占单实例锁,在 Electron 里跑是为了用 `safeStorage` 解密密码;`src/mcp.js` 本身不依赖 Electron,主机列表和指纹通过参数注入,测试里直接用。stdout 只能写 MCP 协议,日志一律写 stderr。权限检查都在 `findHost(name, action)` 里,新增工具时务必传入正确的 action。
+- **MCP 服务**:`ssh-studio mcp` 不建窗口、不占单实例锁,在 Electron 里跑是为了用 `safeStorage` 解密密码;`src/mcp.js` 本身不依赖 Electron,主机列表和指纹通过参数注入,测试里直接用。stdout 只能写 MCP 协议,日志一律写 stderr。权限检查都在 `findHost(name, action)` 里,新增工具时务必传入正确的 action。标题栏的「🤖 AI 接入」面板通过 `mcp:info` 拿到按本机路径生成的配置(开发态为 `electron <应用目录> mcp`,打包后为 `<可执行文件> mcp`)。
 - **默认菜单已移除**(`Menu.setApplicationMenu(null)`),原因同上;`F12` 通过 `before-input-event` 单独处理。
 
 ## 新增 IPC 接口

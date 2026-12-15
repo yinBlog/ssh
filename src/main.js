@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -359,6 +359,53 @@ ipcMain.handle('hosts:delete', (_e, id) => {
   const hosts = loadHosts().filter((h) => h.id !== id);
   saveHosts(hosts);
   return hosts;
+});
+
+// ---------------------------------------------------------------------------
+// IPC:AI 接入(MCP)说明——按本机实际路径生成 Claude Code / Claude Desktop 配置
+// ---------------------------------------------------------------------------
+function mcpLaunch() {
+  // 开发态:electron <应用目录> mcp;打包后:ssh-studio.exe mcp
+  return { command: process.execPath, args: process.defaultApp ? [app.getAppPath(), 'mcp'] : ['mcp'] };
+}
+
+function claudeDesktopConfigPath() {
+  const home = app.getPath('home');
+  if (process.platform === 'win32') return path.join(app.getPath('appData'), 'Claude', 'claude_desktop_config.json');
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  return path.join(app.getPath('appData'), 'Claude', 'claude_desktop_config.json');
+}
+
+// 命令行参数加引号:Windows 用双引号,其余用单引号
+function shellArg(s) {
+  if (/^[\w@%+=:,./\\-]+$/.test(s)) return s;
+  return process.platform === 'win32' ? `"${s.replace(/"/g, '\\"')}"` : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+ipcMain.handle('mcp:info', () => {
+  const { command, args } = mcpLaunch();
+  return {
+    command,
+    args,
+    claudeCode: `claude mcp add --scope user ssh-studio -- ${[command, ...args].map(shellArg).join(' ')}`,
+    desktopJson: JSON.stringify({ mcpServers: { 'ssh-studio': { command, args } } }, null, 2),
+    desktopConfigPath: claudeDesktopConfigPath(),
+    userData: app.getPath('userData'),
+    auditLog: path.join(app.getPath('userData'), 'mcp-audit.log'),
+    platform: process.platform,
+  };
+});
+
+ipcMain.handle('mcp:open', (_e, which) => {
+  if (which === 'data') return shell.openPath(app.getPath('userData'));
+  if (which === 'desktop-config') {
+    const file = claudeDesktopConfigPath();
+    if (fs.existsSync(file)) { shell.showItemInFolder(file); return ''; }
+    const dir = path.dirname(file);
+    if (fs.existsSync(dir)) return shell.openPath(dir);
+    return `没有找到 ${dir},请确认已安装 Claude Desktop`;
+  }
+  return '未知目标';
 });
 
 // 设置:读取 / 更新(更新采集间隔后立即对所有会话生效并持久化)
