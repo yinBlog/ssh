@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -136,6 +136,7 @@ let statsIntervalMs = 5000; // 启动后由 loadSettings 覆盖
 // 活动会话表:sessionId -> { conn, stream, statsTimer, pollStats }
 // ---------------------------------------------------------------------------
 const sessions = new Map();
+const pendingConns = new Map(); // sessionId -> conn(仍在握手/认证、尚未打开 shell)
 let sessionSeq = 0;
 
 // 间隔变更后,对所有活动会话重新装载采集定时器
@@ -168,8 +169,10 @@ function createWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  // 开发模式:自动打开开发者工具
-  mainWindow.webContents.openDevTools();
+  // 仅在 `npm run dev`(--dev)或设置 SSH_STUDIO_DEVTOOLS=1 时自动打开开发者工具
+  if (process.argv.includes('--dev') || process.env.SSH_STUDIO_DEVTOOLS === '1') {
+    mainWindow.webContents.openDevTools();
+  }
 
   // F12 随时开关开发者工具(注意:终端获焦时按键会先被 xterm 捕获,
   // 可点一下界面非终端区域再按,或直接用菜单 视图→切换开发者工具)
@@ -195,6 +198,12 @@ ipcMain.on('win:maximize', () => {
 ipcMain.on('win:close', () => mainWindow && mainWindow.close());
 
 app.whenReady().then(() => {
+  // 去掉 Electron 默认菜单:它的隐藏快捷键(Ctrl+R 重载、Ctrl+W 关闭窗口、Ctrl+= 缩放等)
+  // 会抢走终端里常用的按键(如 bash 的 Ctrl+R 反向搜索、Ctrl+W 删除单词)。
+  // macOS 保留一个最小的编辑菜单,保证输入框里的复制粘贴可用。
+  Menu.setApplicationMenu(process.platform === 'darwin'
+    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
+    : null);
   statsIntervalMs = loadSettings().statsInterval || 5000;
   createWindow();
   app.on('activate', () => {
@@ -276,6 +285,7 @@ ipcMain.handle('ssh:connect', async (_e, cfg) => {
   }
 
   const conn = new Client();
+  pendingConns.set(sessionId, conn);
 
   const auth = {
     host: cfg.host,
@@ -326,6 +336,7 @@ ipcMain.handle('ssh:connect', async (_e, cfg) => {
   }
 
   conn.on('ready', () => {
+    if (!pendingConns.delete(sessionId)) { try { conn.end(); } catch { /* ignore */ } return; } // 已被取消
     send('ssh:status', { sessionId, status: 'connected', message: '连接成功' });
     conn.shell({ term: 'xterm-256color', cols: cfg.cols || 80, rows: cfg.rows || 24 }, (err, stream) => {
       if (err) {
@@ -368,6 +379,7 @@ ipcMain.handle('ssh:connect', async (_e, cfg) => {
   });
 
   conn.on('error', (err) => {
+    pendingConns.delete(sessionId);
     send('ssh:status', { sessionId, status: 'error', message: err.message });
     sessions.delete(sessionId);
   });
@@ -398,6 +410,11 @@ ipcMain.on('ssh:resize', (_e, { sessionId, cols, rows }) => {
 });
 
 ipcMain.on('ssh:disconnect', (_e, { sessionId }) => {
+  const pending = pendingConns.get(sessionId);
+  if (pending) {
+    pendingConns.delete(sessionId);
+    try { pending.end(); } catch { /* ignore */ }
+  }
   const s = sessions.get(sessionId);
   if (s) {
     if (s.statsTimer) clearInterval(s.statsTimer);

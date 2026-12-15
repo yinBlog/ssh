@@ -1,1 +1,113 @@
-# SSH Studio 开发指南\n\n## 环境要求\n\n- **Node.js**: 18.0.0 或更高版本\n- **npm**: 8.0.0 或更高版本\n- **Git**: 用于版本控制\n\n## 快速开始\n\n### 1. 克隆项目\n\n```bash\ngit clone https://github.com/yinBlog/ssh.git\ncd ssh\n```\n\n### 2. 安装依赖\n\n```bash\nnpm install\n```\n\n首次安装会下载 Electron，可能需要 5-10 分钟，取决于网络速度。\n\n### 3. 启动开发模式\n\n```bash\n# 普通启动，自动打开开发者工具\nnpm start\n\n# 或使用远程调试端口(便于外部工具连接)\nnpm run dev\n```\n\n## 构建与打包\n\n### 开发构建\n\n```bash\n# 检查构建配置(不打包)\nnpm run pack\n```\n\n### 生产构建\n\n```bash\n# 为当前平台打包\nnpm run build\n\n# 仅 Windows\nnpm run build:win\n\n# 仅 macOS\nnpm run build:mac\n\n# 仅 Linux\nnpm run build:linux\n\n# 所有平台\nnpm run build:all\n```\n\n输出文件在 `dist/` 目录下。\n\n## 项目结构\n\n```\nssh/\n├── src/\n│   ├── main.js                # 主进程入口\n│   ├── preload.js             # 渲染进程安全桥接\n│   ├── lib/\n│   │   ├── logger.js          # 结构化日志模块\n│   │   ├── error-handler.js   # 统一错误处理\n│   │   └── validators.js      # 输入验证\n│   └── renderer/\n│       ├── index.html         # UI 结构\n│       ├── styles.css         # 样式\n│       └── renderer.js        # UI 逻辑\n├── assets/                    # 应用图标、资源\n├── .github/\n│   └── workflows/             # GitHub Actions CI/CD\n├── package.json               # 项目配置 & 构建脚本\n├── DEVELOPMENT.md             # 本文件\n└── README.md\n```\n\n## 代码规范\n\n### JavaScript\n\n- 使用 `'use strict'` 在文件顶部\n- 使用 `const` 而非 `var`\n- 使用箭头函数处理异步\n- 异常必须捕获，避免未处理的 Promise rejection\n- 缩进使用 2 个空格\n\n### 命名约定\n\n- **函数名**: camelCase (e.g., `createWindow`, `connectToHost`)\n- **常量名**: UPPER_SNAKE_CASE (e.g., `STAT_CMD`, `DEFAULT_TIMEOUT`)\n- **类名**: PascalCase (e.g., `SSHConnection`, `Logger`)\n- **私有方法**: 前缀下划线 (e.g., `_parseError`)\n\n### 注释规范\n\n```javascript\n// 简单注释用双斜杠\n\n/**\n * 函数说明文档\n * @param {Type} name - 参数描述\n * @returns {Type} 返回值描述\n */\nfunction example(name) {\n  // 实现\n}\n```\n\n## IPC 通信\n\n主进程与渲染进程通过 `window.sshBridge` 通信(定义在 `src/preload.js`)。\n\n### 添加新的 IPC 接口步骤\n\n#### 1. 主进程 (`src/main.js`)\n\n```javascript\nipcMain.handle('feature:action', async (_e, arg) => {\n  // 处理逻辑\n  try {\n    const result = await doSomething(arg);\n    return { ok: true, data: result };\n  } catch (err) {\n    return { ok: false, error: err.message };\n  }\n});\n```\n\n#### 2. 预加载脚本 (`src/preload.js`)\n\n```javascript\ncontextBridge.exposeInMainWorld('sshBridge', {\n  // 现有接口...\n  featureAction: (arg) => ipcRenderer.invoke('feature:action', arg),\n});\n```\n\n#### 3. 渲染进程 (`src/renderer/renderer.js`)\n\n```javascript\nconst result = await window.sshBridge.featureAction(arg);\nif (result.ok) {\n  console.log('Success:', result.data);\n} else {\n  console.error('Error:', result.error);\n}\n```\n\n## 模块说明\n\n### `src/lib/logger.js` - 结构化日志\n\n```javascript\nconst logger = require('./lib/logger');\n\nlogger.log('Connection established', { host: '192.168.1.1' });\nlogger.warn('High memory usage', { usage: '85%' });\nlogger.error('Connection failed', error);\nlogger.debug('Debug info', { details: '...' });\n```\n\n日志文件保存在用户数据目录的 `logs/` 文件夹，每天一个文件。\n\n### `src/lib/error-handler.js` - 错误处理\n\n```javascript\nconst { parseSSHError, getUserFriendlyMessage } = require('./lib/error-handler');\n\ntry {\n  await conn.connect(config);\n} catch (err) {\n  const sshError = parseSSHError(err);\n  const userMsg = getUserFriendlyMessage(sshError);\n  console.error(userMsg);\n}\n```\n\n### `src/lib/validators.js` - 输入验证\n\n```javascript\nconst { validateHostConfig } = require('./lib/validators');\n\nconst result = validateHostConfig(hostConfig);\nif (!result.valid) {\n  result.errors.forEach(err => console.error(err));\n}\n```\n\n## 调试技巧\n\n### 开发者工具\n\n- 启动时自动打开(参见 `src/main.js` 第 172 行)\n- 按 **F12** 随时切换\n- 在非终端区域按 F12 才能生效(因为终端会捕获按键)\n- 使用 `console.log` 输出到控制台\n\n### 远程调试\n\n```bash\nnpm run dev  # 启动 --remote-debugging-port=9223\n# 在 Chrome 中访问 chrome://inspect\n```\n\n### 查看日志\n\n```bash\n# Windows\n%APPDATA%\\ssh-connect-tool\\logs\n\n# macOS\n~/Library/Application Support/ssh-connect-tool/logs\n\n# Linux\n~/.local/share/ssh-connect-tool/logs\n```\n\n## 测试\n\n当前项目暂无自动化测试。建议后续集成：\n\n```bash\n# 单元测试（待集成）\nnpm test\n\n# E2E 测试（待集成）\nnpm run test:e2e\n```\n\n## 常见问题\n\n### Q: 编译失败 \"Cannot find module 'ssh2'\"\n\nA: 运行 `npm rebuild` 重建原生模块。\n\n```bash\nnpm rebuild\n```\n\n### Q: Windows 打包失败\n\nA: 确保已安装 Visual Studio Build Tools 或类似工具，以支持原生模块编译。\n\n或在 npm 中安装全局工具：\n\n```bash\nnpm install --global windows-build-tools\n```\n\n### Q: 如何修改应用图标\n\nA: 将 PNG/ICO 图片放在 `assets/` 目录，在 `package.json` 的 `build` 配置中指定路径。\n\n### Q: 如何修改应用名称\n\nA: 在 `package.json` 中修改 `name` 字段和 `build.productName`。\n\n### Q: 如何查看所有可用命令\n\nA: 运行 `npm run` 查看所有脚本。\n\n## 贡献指南\n\n1. Fork 本仓库\n2. 创建特性分支 (`git checkout -b feature/amazing-feature`)\n3. 提交更改 (`git commit -m 'feat: add amazing feature'`)\n4. 推送到分支 (`git push origin feature/amazing-feature`)\n5. 开启 Pull Request\n\n### 提交信息规范\n\n使用 [Conventional Commits](https://www.conventionalcommits.org/) 格式：\n\n```\nfeat: add new feature\nfix: fix a bug\nchore: update dependencies\ndocs: update documentation\nrefactor: refactor code\nperf: improve performance\ntest: add tests\n```\n\n## 许可证\n\nApache License 2.0\n\n## 联系方式\n\n如有问题或建议，欢迎提交 Issue 或 PR。\n"
+# SSH Studio 开发指南
+
+## 环境要求
+
+- **Node.js** 18 或更高版本(已在 Node 24 上验证)
+- **npm** 8 或更高版本
+- 主要在 **Windows** 上使用和测试;macOS / Linux 理论可运行,但未系统验证
+
+## 快速开始
+
+```bash
+git clone https://github.com/yinBlog/ssh.git
+cd ssh
+npm install      # 首次会下载 Electron,可能较慢
+npm start        # 普通启动
+npm run dev      # 调试启动:自动打开开发者工具
+```
+
+也可以设置环境变量 `SSH_STUDIO_DEVTOOLS=1` 后用 `npm start` 启动,效果同 `npm run dev`。
+
+### 可用脚本
+
+| 脚本 | 作用 |
+| --- | --- |
+| `npm start` | 启动应用 |
+| `npm run dev` | 启动应用并打开开发者工具 |
+| `npm run rebuild` | 调用 `electron-rebuild` 重建原生模块(需要自行安装 `electron-rebuild`) |
+
+项目目前**没有**打包脚本、自动化测试和 CI。
+
+## 项目结构
+
+```
+ssh/
+├── src/
+│   ├── main.js              主进程:窗口、主机持久化、ssh2 连接、SFTP、端口转发、指纹校验
+│   ├── preload.js           contextBridge 安全桥接,暴露 window.sshBridge
+│   ├── renderer/
+│   │   ├── index.html       界面结构(标题栏、主机栏、标签栏、状态栏、各弹窗)
+│   │   ├── styles.css       样式(深色主题,CSS 变量定义在 :root)
+│   │   └── renderer.js      界面逻辑:主机列表、终端标签、SFTP、隧道、快捷键
+│   └── lib/                 校验 / 错误处理 / 日志模块(尚未接入,见下文)
+├── docs/screenshot.png      README 截图
+├── package.json
+├── README.md
+├── DEVELOPMENT.md           本文件
+└── OPTIMIZATION_SUMMARY.md  改动记录
+```
+
+## 架构要点
+
+- **SSH 全部运行在主进程**。渲染进程关闭了 `nodeIntegration`,只能通过 `window.sshBridge` 调用主进程。
+- **标签和会话分离**。渲染进程里一个标签(`tabId`)对应一个 xterm 终端;底层 SSH 会话(`sessionId`)在重连时会变,标签不变。主进程事件通过 `sessionToTab` 路由到对应标签。
+- **会话状态**:`connecting` → `connected` → `error` / `closed`。进入结束状态后,同一会话的后续状态事件会被忽略(ssh2 在 error 后常再发 end)。
+- **弹窗栈**:所有弹窗通过 `openOverlay` / `closeOverlay` 管理,Esc 只关闭最上层并走它的取消逻辑。需要确认时用 `confirmDialog()`,不要用系统 `confirm` / `alert`。
+- **快捷键**:应用级快捷键集中在 `isAppShortcut()`,终端的 `attachCustomKeyEventHandler` 会把这些键让给应用。新增快捷键时注意不要占用终端常用键(如 `Ctrl+R`、`Ctrl+W`、`Ctrl+B`)。
+- **默认菜单已移除**(`Menu.setApplicationMenu(null)`),原因同上;`F12` 通过 `before-input-event` 单独处理。
+
+## 新增 IPC 接口
+
+1. 主进程 `src/main.js`:
+
+   ```javascript
+   ipcMain.handle('feature:action', async (_e, arg) => {
+     return doSomething(arg); // 抛出的异常会在渲染进程变成 rejected Promise
+   });
+   ```
+
+2. 预加载 `src/preload.js`,加到 `sshBridge` 对象里:
+
+   ```javascript
+   featureAction: (arg) => ipcRenderer.invoke('feature:action', arg),
+   ```
+
+3. 渲染进程 `src/renderer/renderer.js`:
+
+   ```javascript
+   try {
+     const result = await api.featureAction(arg);
+   } catch (e) {
+     toast(cleanErr(e), true); // cleanErr 会去掉 Electron 包装的冗长前缀
+   }
+   ```
+
+## `src/lib/` 模块的现状
+
+`src/lib/` 下的 `validators.js`、`error-handler.js`、`logger.js` 是后来添加的,目前有两个问题:
+
+1. 文件里的换行被写成了字面的 `\n`,整个文件只有一行,**无法被 `require`**。
+2. `main.js` 和 `renderer.js` 都**没有引用**它们。
+
+在修复并接入之前,请不要依赖这些模块。目前主机表单的校验在 `renderer.js` 的 `readHostForm()` 里完成。
+
+## 调试
+
+- `npm run dev` 启动时自动打开开发者工具,任何时候按 `F12` 切换。
+- 终端获得焦点时 `F12` 仍然有效(由主进程拦截)。
+- 用户数据目录(Windows):`%APPDATA%\ssh-connect-tool\`,包含 `hosts.json`、`settings.json`、`known_hosts.json`。删除 `known_hosts.json` 可以重置已信任的主机指纹。
+
+## 代码风格
+
+- 文件顶部 `'use strict'`,2 空格缩进,使用 `const` / `let`
+- 函数用 camelCase,常量用 UPPER_SNAKE_CASE
+- 注释和界面文案使用中文
+- 插入用户数据到 DOM 时用 `textContent`,不要拼进 `innerHTML`
+
+## 提交信息
+
+使用 [Conventional Commits](https://www.conventionalcommits.org/) 格式,例如 `feat: ...`、`fix: ...`、`docs: ...`。
+
+## 许可证
+
+Apache License 2.0,见 [LICENSE](./LICENSE)。

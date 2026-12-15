@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
-  <title>SSH 连接工具</title>
+  <title>SSH Studio</title>
   <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -12,6 +12,7 @@
   <!-- 自绘标题栏 -->
   <div id="titlebar">
     <div class="tb-drag">
+      <button id="tb-sidebar" class="tb-icon" title="显示 / 隐藏主机栏 (Ctrl+Shift+B)">☰</button>
       <span class="tb-mark">&rsaquo;_</span>
       <span class="tb-title">SSH Studio</span>
     </div>
@@ -25,40 +26,42 @@
   <div id="app">
     <!-- 侧边栏:已保存主机 -->
     <aside id="sidebar">
-      <div class="brand">
-        <div class="brand-mark">&rsaquo;_</div>
-        <div class="brand-text">
-          <div class="brand-name">SSH Studio</div>
-          <div class="brand-sub">安全终端 · 连接管理</div>
-        </div>
-      </div>
       <div class="sidebar-head">
-        <span>我的主机</span>
-        <button id="btn-new" title="新增主机">＋</button>
+        <span>主机 <em id="host-count"></em></span>
+        <button id="btn-new" class="icon-btn" title="新增主机 (Ctrl+Shift+N)">＋</button>
+      </div>
+      <div class="sidebar-search">
+        <input id="host-search" type="search" placeholder="搜索名称 / 地址 / 用户" spellcheck="false" />
       </div>
       <ul id="host-list"></ul>
+      <div class="sidebar-foot">双击连接 · 右键更多操作</div>
     </aside>
+    <div id="sidebar-resizer" title="拖动调整宽度"></div>
 
     <!-- 主区域 -->
     <main id="main">
-      <!-- 标签栏 -->
-      <div id="tabbar"></div>
+      <!-- 标签栏 + 会话工具 -->
+      <div id="topbar" class="hidden">
+        <div id="tabbar"></div>
+        <div class="session-tools">
+          <button id="open-fm" class="tool-btn" title="文件管理 (SFTP)">📁 文件</button>
+          <button id="open-tunnel" class="tool-btn" title="端口转发 / SSH 隧道">🔀 隧道</button>
+        </div>
+      </div>
 
       <!-- 终端容器 -->
-      <div id="terminals"></div>
+      <div id="terminals" class="hidden"></div>
 
       <!-- 底部状态栏 -->
       <div id="statusbar" class="hidden">
         <span class="st-item st-state"><span class="st-dot"></span><span class="st-state-text">—</span></span>
-        <span class="st-sep"></span>
-        <button id="open-fm" class="st-btn" title="打开文件管理(SFTP)">📁 文件</button>
-        <button id="open-tunnel" class="st-btn" title="端口转发 / SSH 隧道">🔀 隧道</button>
+        <span class="st-item st-host" id="st-host"></span>
         <span class="st-sep"></span>
         <span class="st-item" title="命令往返响应时间">响应 <b id="st-rtt">—</b></span>
         <span class="st-item" title="CPU 负载(1 分钟) / 核心数">负载 <b id="st-load">—</b></span>
         <span class="st-item" title="已用 / 总内存">内存 <b id="st-mem">—</b></span>
         <span class="st-item" title="根分区使用率">磁盘 <b id="st-disk">—</b></span>
-        <span class="st-item" title="服务器已运行时长">运行 <b id="st-up">—</b></span>
+        <span class="st-item st-opt" title="服务器已运行时长">运行 <b id="st-up">—</b></span>
         <span class="st-grow"></span>
         <span class="st-item" title="本次连接保持时长">已连接 <b id="st-dur">00:00</b></span>
         <span class="st-sep"></span>
@@ -75,31 +78,39 @@
 
       <!-- 空状态 / 欢迎页 -->
       <div id="welcome">
-        <div class="welcome-mark">&rsaquo;_</div>
-        <h1>SSH Studio</h1>
-        <p>从左侧选择主机连接,或点击 <b>＋</b> 新增一台主机。</p>
-        <div class="welcome-tags">
-          <span>多标签会话</span>
-          <span>实时状态监控</span>
-          <span>SFTP 文件管理</span>
-          <span>断线一键重连</span>
+        <div class="welcome-inner">
+          <div class="welcome-mark">&rsaquo;_</div>
+          <h1>SSH Studio</h1>
+          <p id="welcome-text">还没有保存的主机,先添加一台吧。</p>
+          <button id="welcome-new" class="primary-btn">＋ 新增主机</button>
+          <div id="quick-hosts" class="quick-hosts"></div>
+          <dl class="shortcuts">
+            <dt>Ctrl+Shift+N</dt><dd>新增主机</dd>
+            <dt>Ctrl+Tab</dt><dd>切换标签</dd>
+            <dt>Ctrl+Shift+W</dt><dd>关闭当前标签</dd>
+            <dt>Ctrl+Shift+C / V</dt><dd>复制 / 粘贴</dd>
+            <dt>Ctrl+= / Ctrl+-</dt><dd>放大 / 缩小字体</dd>
+            <dt>Ctrl+Shift+B</dt><dd>显示 / 隐藏主机栏</dd>
+          </dl>
         </div>
       </div>
     </main>
   </div>
 
   <!-- 主机编辑弹窗 -->
-  <div id="modal" class="hidden">
+  <div id="modal" class="overlay hidden">
     <div class="modal-box">
       <h2 id="modal-title">新增主机</h2>
-      <form id="host-form">
+      <form id="host-form" novalidate>
         <input type="hidden" id="f-id" />
-        <label>名称<input id="f-name" placeholder="我的服务器" /></label>
         <div class="row">
-          <label class="grow">主机地址<input id="f-host" placeholder="192.168.1.10 或 example.com" required /></label>
-          <label class="port">端口<input id="f-port" type="number" value="22" /></label>
+          <label class="grow">主机地址 <i>*</i><input id="f-host" placeholder="192.168.1.10 或 example.com" spellcheck="false" /></label>
+          <label class="port">端口<input id="f-port" type="number" min="1" max="65535" value="22" /></label>
         </div>
-        <label>用户名<input id="f-username" placeholder="root" required /></label>
+        <div class="row">
+          <label class="grow">用户名 <i>*</i><input id="f-username" placeholder="root" spellcheck="false" /></label>
+          <label class="grow">名称<input id="f-name" placeholder="留空则显示地址" /></label>
+        </div>
 
         <div class="auth-tabs">
           <button type="button" class="auth-tab active" data-auth="password">密码</button>
@@ -107,56 +118,79 @@
         </div>
 
         <div class="auth-pane" data-pane="password">
-          <label>密码<input id="f-password" type="password" placeholder="留空则连接时询问" /></label>
+          <label>密码
+            <span class="pw-wrap">
+              <input id="f-password" type="password" placeholder="留空则连接时询问" />
+              <button type="button" class="pw-eye" data-for="f-password" title="显示 / 隐藏">👁</button>
+            </span>
+          </label>
         </div>
 
         <div class="auth-pane hidden" data-pane="key">
           <label>私钥文件路径
-            <input id="f-keypath" placeholder="C:\Users\you\.ssh\id_rsa" />
+            <input id="f-keypath" placeholder="C:\Users\you\.ssh\id_rsa" spellcheck="false" />
           </label>
-          <label>私钥密码(口令,可选)
-            <input id="f-passphrase" type="password" placeholder="私钥若加密则填写" />
+          <label>私钥口令(可选)
+            <span class="pw-wrap">
+              <input id="f-passphrase" type="password" placeholder="私钥加密时填写" />
+              <button type="button" class="pw-eye" data-for="f-passphrase" title="显示 / 隐藏">👁</button>
+            </span>
           </label>
         </div>
 
+        <div id="form-error" class="form-error"></div>
+
         <div class="modal-actions">
           <button type="button" id="btn-cancel">取消</button>
-          <button type="submit" id="btn-save">保存</button>
+          <button type="button" id="btn-save">保存</button>
+          <button type="submit" id="btn-save-connect" class="primary">保存并连接</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- 连接时密码询问弹窗 -->
-  <div id="ask-modal" class="hidden">
+  <!-- 通用输入弹窗 -->
+  <div id="ask-modal" class="overlay hidden">
     <div class="modal-box small">
       <h2 id="ask-title">请输入密码</h2>
       <form id="ask-form">
-        <label id="ask-label">密码<input id="ask-input" type="password" autofocus /></label>
+        <label id="ask-label">密码<input id="ask-input" type="password" /></label>
         <div class="modal-actions">
           <button type="button" id="ask-cancel">取消</button>
-          <button type="submit">确定</button>
+          <button type="submit" class="primary">确定</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗(替代系统 confirm / alert) -->
+  <div id="confirm-modal" class="overlay hidden">
+    <div class="modal-box small">
+      <h2 id="cf-title">确认</h2>
+      <div id="cf-body" class="cf-body"></div>
+      <div class="modal-actions">
+        <button type="button" id="cf-cancel">取消</button>
+        <button type="button" id="cf-ok" class="primary">确定</button>
+      </div>
     </div>
   </div>
 
   <!-- 端口转发 / 隧道 弹窗 -->
-  <div id="tunnel-modal" class="hidden">
-    <div class="modal-box">
-      <h2>端口转发 / SSH 隧道</h2>
-      <div class="tn-form">
+  <div id="tunnel-modal" class="overlay hidden" data-backdrop-close>
+    <div class="modal-box wide">
+      <h2>端口转发 / SSH 隧道 <small id="tn-host"></small></h2>
+      <form class="tn-form" id="tn-form">
         <select id="tn-type" class="tn-type">
           <option value="local">本地转发(Local)</option>
           <option value="dynamic">动态 SOCKS5 代理</option>
         </select>
         <div class="tn-fields">
-          <label class="tn-col">本地端口<input id="tn-src" type="number" placeholder="如 8080" /></label>
-          <label class="tn-col tn-dst">目标主机<input id="tn-dhost" placeholder="如 127.0.0.1" /></label>
-          <label class="tn-col tn-dport">目标端口<input id="tn-dport" type="number" placeholder="如 3306" /></label>
+          <label class="tn-col">本地端口<input id="tn-src" type="number" min="1" max="65535" placeholder="如 8080" /></label>
+          <label class="tn-col tn-dst">目标主机<input id="tn-dhost" placeholder="127.0.0.1" /></label>
+          <label class="tn-col tn-dport">目标端口<input id="tn-dport" type="number" min="1" max="65535" placeholder="如 3306" /></label>
         </div>
-        <button id="tn-add" class="tn-add">＋ 添加</button>
-      </div>
+        <button type="submit" id="tn-add" class="tn-add">＋ 添加</button>
+      </form>
       <ul id="tn-list" class="tn-list"></ul>
       <div id="tn-status" class="fm-status"></div>
       <div class="modal-actions">
@@ -166,28 +200,34 @@
   </div>
 
   <!-- 文件管理(SFTP)弹窗 -->
-  <div id="fm-modal" class="hidden">
+  <div id="fm-modal" class="overlay hidden" data-backdrop-close>
     <div class="fm-box">
       <div class="fm-head">
-        <button id="fm-up" title="上一级目录">↑</button>
-        <input id="fm-path" spellcheck="false" />
-        <button id="fm-go">转到</button>
+        <button id="fm-up" title="上一级目录 (Backspace)">↑</button>
+        <input id="fm-path" spellcheck="false" title="输入路径后回车跳转" />
         <button id="fm-refresh" title="刷新">↻</button>
-        <button id="fm-mkdir">＋文件夹</button>
+        <span class="fm-gap"></span>
+        <button id="fm-mkdir">＋ 文件夹</button>
         <button id="fm-upload">⬆ 上传</button>
-        <button id="fm-close" class="fm-x" title="关闭">✕</button>
+        <button id="fm-close" class="fm-x" title="关闭 (Esc)">✕</button>
       </div>
       <div class="fm-list-head">
         <span class="c-name">名称</span>
         <span class="c-size">大小</span>
         <span class="c-time">修改时间</span>
-        <span class="c-act">操作</span>
+        <span class="c-act"></span>
       </div>
       <ul id="fm-list"></ul>
       <div id="fm-spinner" class="fm-spinner"></div>
       <div id="fm-status" class="fm-status"></div>
     </div>
   </div>
+
+  <!-- 右键菜单 -->
+  <ul id="ctx-menu" class="ctx-menu hidden"></ul>
+
+  <!-- 轻提示 -->
+  <div id="toast" class="toast hidden"></div>
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
