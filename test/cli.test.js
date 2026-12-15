@@ -80,6 +80,6 @@ test('list 输出不含敏感字段', () => {
   assert.match(text, /连接时询问/);
   assert.doesNotMatch(text, /enc:/);
   const json = JSON.parse(cli.formatList(hosts, true));
-  assert.deepStrictEqual(Object.keys(json[0]).sort(), ['auth', 'host', 'name', 'port', 'username']);
+  assert.deepStrictEqual(Object.keys(json[0]).sort(), ['aiLevel', 'auth', 'host', 'name', 'port', 'username']);
   assert.strictEqual(cli.formatList([], false), '还没有保存的主机。\n');
 });

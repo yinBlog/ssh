@@ -411,6 +411,34 @@ body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: no
 }
 #host-form input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255,107,139,.15); }
 .form-error { color: var(--danger); font-size: 12px; min-height: 16px; }
+
+/* AI 权限(MCP):选择框与警告 */
+#host-form select {
+  display: block; width: 100%; margin-top: 6px; padding: 9px 12px;
+  background: var(--bg); border: 1px solid var(--border-strong);
+  border-radius: 9px; color: var(--text); font-size: 13.5px; cursor: pointer;
+}
+#host-form select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(108, 140, 255, .18); }
+#host-form select.lvl-write { border-color: rgba(87,201,228,.55); }
+#host-form select.lvl-exec { border-color: rgba(245,196,81,.7); }
+#host-form select.lvl-full { border-color: rgba(255,107,139,.75); }
+.mcp-warn {
+  margin: -4px 0 12px; padding: 8px 10px; border-radius: 9px; font-size: 12px; line-height: 1.55;
+  border: 1px solid transparent;
+}
+.mcp-warn.lvl-read, .mcp-warn.lvl-write { color: var(--muted); background: rgba(108,140,255,.08); border-color: rgba(108,140,255,.2); }
+.mcp-warn.lvl-exec { color: var(--warn); background: rgba(245,196,81,.08); border-color: rgba(245,196,81,.35); }
+.mcp-warn.lvl-full { color: var(--danger); background: rgba(255,107,139,.08); border-color: rgba(255,107,139,.4); font-weight: 600; }
+
+/* 侧栏:主机的 AI 权限标识 */
+.h-ai {
+  flex: none; font-size: 10px; line-height: 1.5; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--border-strong); color: var(--muted); white-space: nowrap;
+}
+.h-ai.lvl-read { color: var(--accent); border-color: rgba(108,140,255,.4); }
+.h-ai.lvl-write { color: var(--accent-2); border-color: rgba(87,201,228,.45); }
+.h-ai.lvl-exec { color: var(--warn); border-color: rgba(245,196,81,.55); background: rgba(245,196,81,.08); }
+.h-ai.lvl-full { color: #fff; border-color: var(--danger); background: rgba(255,107,139,.85); }
 .pw-wrap { position: relative; display: block; }
 .pw-wrap input { padding-right: 40px !important; }
 .pw-eye {

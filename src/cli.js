@@ -17,12 +17,18 @@ const HELP = `SSH Studio 命令行
   ssh-studio [用户@]地址[:端口]        启动并连接一个临时地址(不保存)
   ssh-studio connect <目标>           同上
   ssh-studio list [--json]           列出已保存的主机,不打开窗口
+  ssh-studio mcp [MCP 选项]          以 MCP 服务运行(stdio),供 Claude 等 AI 工具调用
 
 选项:
   -p, --port <端口>        覆盖端口
   -l, --user <用户名>      覆盖用户名
   -i, --identity <路径>    使用私钥文件
       --json               list 以 JSON 输出(不含密码等敏感字段)
+
+MCP 选项:
+      --max-level <等级>   给所有主机的 AI 权限加一个上限:read / write / exec / full
+                           (每台主机的等级在界面「编辑主机 → AI 权限」中设置,默认关闭)
+
   -h, --help               显示本帮助
   -v, --version            显示版本
 
@@ -30,6 +36,7 @@ const HELP = `SSH Studio 命令行
   <主机名> 按已保存主机的名称匹配(不区分大小写),其次匹配地址。
   应用已在运行时,命令会在已打开的窗口中新开一个会话标签。
   没有保存密码 / 私钥的主机,连接时会在窗口中询问密码。
+  MCP 模式只连接 AI 权限不为「关闭」、且已在界面中确认过指纹的主机,调用记录写入 mcp-audit.log。
 `;
 
 class CliError extends Error {}
@@ -38,7 +45,10 @@ class CliError extends Error {}
 const PASSTHROUGH = /^--(dev|inspect|remote-debugging|no-sandbox|disable-|enable-|allow-|original-process-start-time|user-data-dir|lang)/;
 
 function parseArgs(argv) {
-  const out = { command: 'gui', target: null, port: null, user: null, identity: null, json: false };
+  const out = {
+    command: 'gui', target: null, port: null, user: null, identity: null, json: false,
+    maxLevel: null,
+  };
   const pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -50,6 +60,8 @@ function parseArgs(argv) {
     if (a === '-h' || a === '--help') out.command = 'help';
     else if (a === '-v' || a === '--version') out.command = 'version';
     else if (a === '--json') out.json = true;
+    else if (a === '--max-level') out.maxLevel = val();
+    else if (a.startsWith('--max-level=')) out.maxLevel = a.slice(12);
     else if (a === '-p' || a === '--port') out.port = val();
     else if (a === '-l' || a === '--user') out.user = val();
     else if (a === '-i' || a === '--identity') out.identity = val();
@@ -67,12 +79,19 @@ function parseArgs(argv) {
     out.port = n;
   }
 
+  if (out.maxLevel !== null && !['off', 'read', 'write', 'exec', 'full'].includes(out.maxLevel)) {
+    throw new CliError(`--max-level 只能是 off / read / write / exec / full:${out.maxLevel}`);
+  }
+
   if (out.command === 'help' || out.command === 'version') return out;
 
   const [first, ...rest] = pos;
   if (first === 'list' || first === 'ls') {
     if (rest.length) throw new CliError(`list 不接受参数:${rest.join(' ')}`);
     out.command = 'list';
+  } else if (first === 'mcp') {
+    if (rest.length) throw new CliError(`mcp 不接受参数:${rest.join(' ')}`);
+    out.command = 'mcp';
   } else if (first === 'help') {
     out.command = 'help';
   } else if (first === 'connect') {
@@ -86,6 +105,9 @@ function parseArgs(argv) {
   }
   if (out.command !== 'connect' && (out.port || out.user || out.identity)) {
     throw new CliError('-p / -l / -i 只能与连接目标一起使用');
+  }
+  if (out.command !== 'mcp' && out.maxLevel !== null) {
+    throw new CliError('--max-level 只能与 mcp 一起使用');
   }
   return out;
 }
@@ -159,10 +181,13 @@ function describe(h) {
   return `${h.name || h.host}  ${h.username}@${h.host}:${h.port || 22}`;
 }
 
+const AI_LEVELS = { off: '关闭', read: '只读', write: '读写', exec: '执行命令', full: '完全控制' };
+
 // list 输出:不包含任何敏感字段
 function formatList(hosts, json) {
   const rows = hosts.map((h) => ({
     name: h.name || '', host: h.host, port: Number(h.port) || 22, username: h.username, auth: authOf(h),
+    aiLevel: AI_LEVELS[h.mcpLevel] ? h.mcpLevel : 'off',
   }));
   if (json) return `${JSON.stringify(rows, null, 2)}\n`;
   if (!rows.length) return '还没有保存的主机。\n';
@@ -170,6 +195,7 @@ function formatList(hosts, json) {
     ['名称', (r) => r.name || '-'],
     ['地址', (r) => `${r.username}@${r.host}:${r.port}`],
     ['认证', (r) => ({ key: '私钥', password: '密码', ask: '连接时询问' })[r.auth]],
+    ['AI 权限', (r) => `${AI_LEVELS[r.aiLevel]}${r.aiLevel === 'exec' || r.aiLevel === 'full' ? ' ⚠' : ''}`],
   ];
   // 中文按 2 列宽对齐
   const width = (s) => [...s].reduce((n, c) => n + (/[ᄀ-￿]/.test(c) ? 2 : 1), 0);

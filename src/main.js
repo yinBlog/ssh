@@ -4,9 +4,9 @@ const { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage } = require('elec
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
-const crypto = require('crypto');
 const { Client } = require('ssh2');
 const cli = require('./cli');
+const { fingerprintOf, hostKeyId, buildConnectConfig } = require('./ssh-auth');
 
 // ---------------------------------------------------------------------------
 // 连接前 TCP 预检:先确认目标 host:port 可达,避免把网络问题
@@ -84,9 +84,6 @@ function loadKnownHosts() {
 }
 function saveKnownHosts(map) {
   fs.writeFileSync(knownHostsFile(), JSON.stringify(map, null, 2), 'utf8');
-}
-function fingerprintOf(keyBuf) {
-  return `SHA256:${crypto.createHash('sha256').update(keyBuf).digest('base64').replace(/=+$/, '')}`;
 }
 
 // 主机指纹需要用户确认时,向渲染进程发起询问并等待回应
@@ -237,6 +234,7 @@ if (cliOpts) {
   if (cliOpts.command === 'help') cliExit(0, cli.HELP);
   else if (cliOpts.command === 'version') cliExit(0, `${app.getVersion()}\n`);
   else if (cliOpts.command === 'list') cliExit(0, cli.formatList(rawHosts(), cliOpts.json));
+  else if (cliOpts.command === 'mcp') startMcp(cliOpts);
   else {
     let ok = true;
     if (cliOpts.command === 'connect') {
@@ -291,6 +289,27 @@ app.on('second-instance', (_e, argv, _cwd, data) => {
     mainWindow.focus();
   }
 });
+
+// MCP 服务:不建窗口、不占单实例锁(可与界面同时运行),stdio 上跑协议。
+// 运行在 Electron 里是为了用 safeStorage 解密已保存的密码。
+function startMcp(opts) {
+  if (process.platform === 'darwin' && app.dock) app.dock.hide();
+  app.disableHardwareAcceleration(); // 不需要渲染,也避免无显示器环境下的 GPU 报错
+  app.whenReady().then(async () => {
+    // 延迟加载:只有 mcp 模式才需要 MCP SDK
+    const { runStdio, auditPath } = require('./mcp');
+    await runStdio({
+      loadHosts,
+      loadKnownHosts,
+      version: app.getVersion(),
+      maxLevel: opts.maxLevel,
+      auditFile: auditPath(app.getPath('userData')),
+    }, { onClose: () => app.exit(0) });
+  }).catch((err) => {
+    process.stderr.write(`ssh-studio: MCP 服务启动失败:${err.stack || err.message}\n`);
+    app.exit(1);
+  });
+}
 
 function startGui() {
   app.whenReady().then(() => {
@@ -384,52 +403,32 @@ ipcMain.handle('ssh:connect', async (_e, cfg) => {
   const conn = new Client();
   pendingConns.set(sessionId, conn);
 
-  const auth = {
-    host: cfg.host,
-    port,
-    username: cfg.username,
-    readyTimeout: 20000,
-    keepaliveInterval: 15000,
-    // 主机指纹校验(TOFU):首次记录,变更时弹窗警告
-    hostVerifier: (key, verify) => {
-      const fp = fingerprintOf(key);
-      const hostId = `${cfg.host}:${port}`;
-      const known = loadKnownHosts();
-      if (known[hostId] === fp) return verify(true);
-      askHostKey({ sessionId, hostId, fingerprint: fp, type: known[hostId] ? 'changed' : 'new' })
-        .then((accept) => {
-          if (accept) {
-            known[hostId] = fp;
-            saveKnownHosts(known);
-            verify(true);
-          } else {
-            verify(false);
-          }
-        });
-    },
+  // 主机指纹校验(TOFU):首次记录,变更时弹窗警告
+  const hostVerifier = (key, verify) => {
+    const fp = fingerprintOf(key);
+    const hostId = hostKeyId(cfg.host, port);
+    const known = loadKnownHosts();
+    if (known[hostId] === fp) return verify(true);
+    askHostKey({ sessionId, hostId, fingerprint: fp, type: known[hostId] ? 'changed' : 'new' })
+      .then((accept) => {
+        if (accept) {
+          known[hostId] = fp;
+          saveKnownHosts(known);
+          verify(true);
+        } else {
+          verify(false);
+        }
+      });
   };
 
-  // 认证方式:密钥优先,其次密码;两者可同时提供
-  if (cfg.privateKeyPath) {
-    try {
-      auth.privateKey = fs.readFileSync(cfg.privateKeyPath);
-      if (cfg.passphrase) auth.passphrase = cfg.passphrase;
-    } catch (err) {
-      // 读取私钥失败,稍后立即报错
-      setImmediate(() =>
-        send('ssh:status', { sessionId, status: 'error', message: `读取私钥失败: ${err.message}` })
-      );
-      return { sessionId };
-    }
-  }
-  if (cfg.password) auth.password = cfg.password;
-
-  // 支持需要 keyboard-interactive 的服务器(用密码应答)
-  if (cfg.password) {
-    auth.tryKeyboard = true;
-    conn.on('keyboard-interactive', (_name, _instr, _lang, _prompts, finish) => {
-      finish([cfg.password]);
-    });
+  let auth;
+  try {
+    auth = buildConnectConfig(conn, { ...cfg, port }, { hostVerifier });
+  } catch (err) {
+    // 读取私钥失败,稍后立即报错
+    pendingConns.delete(sessionId);
+    setImmediate(() => send('ssh:status', { sessionId, status: 'error', message: err.message }));
+    return { sessionId };
   }
 
   conn.on('ready', () => {

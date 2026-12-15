@@ -138,6 +138,17 @@
           </label>
         </div>
 
+        <label class="mcp-field">AI 权限(MCP)
+          <select id="f-mcp">
+            <option value="off">关闭 · AI 看不到这台主机</option>
+            <option value="read">只读 · 浏览目录、读取文件</option>
+            <option value="write">读写 · 还可写入 / 覆盖文件</option>
+            <option value="exec">执行命令 · 还可执行命令(拦截高危命令)</option>
+            <option value="full">完全控制 · 执行任意命令,不拦截</option>
+          </select>
+        </label>
+        <div id="mcp-warn" class="mcp-warn hidden"></div>
+
         <div id="form-error" class="form-error"></div>
 
         <div class="modal-actions">

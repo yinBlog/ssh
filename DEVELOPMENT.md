@@ -25,10 +25,10 @@ npm run dev      # 调试启动:自动打开开发者工具
 | `npm start` | 启动应用 |
 | `npm run dev` | 启动应用并打开开发者工具 |
 | `npm run cli -- <参数>` | 运行命令行入口(同 `ssh-studio <参数>`),如 `npm run cli -- list` |
-| `npm test` | 运行单元测试(Node 内置 `node:test`,目前覆盖命令行解析) |
+| `npm test` | 运行测试(Node 内置 `node:test`):命令行解析、MCP 工具与权限(用 `test/fake-sshd.js` 模拟 SSH 服务器,不需要真实主机) |
 | `npm run rebuild` | 调用 `electron-rebuild` 重建原生模块(需要自行安装 `electron-rebuild`) |
 
-项目目前**没有**打包脚本和 CI;自动化测试只覆盖 `src/cli.js`。
+项目目前**没有**打包脚本和 CI;自动化测试覆盖命令行和 MCP 服务,界面部分仍需手动验证。
 
 设置环境变量 `SSH_STUDIO_USER_DATA=<目录>` 可让应用和命令行使用另一份数据目录,便于测试时不碰真实的主机列表。
 
@@ -39,6 +39,9 @@ ssh/
 ├── bin/ssh-studio.js        `ssh-studio` 命令:help / list 在 Node 中完成,其余交给 Electron
 ├── src/
 │   ├── cli.js               命令行参数解析、主机匹配、list 输出(主进程与 bin 共用)
+│   ├── mcp.js               MCP 服务(ssh-studio mcp):工具、连接池、审计日志
+│   ├── mcp-policy.js        AI 权限等级与高危命令规则(renderer.js 的 MCP_LEVELS 需与之同步)
+│   ├── ssh-auth.js          界面与 MCP 共用的认证配置和指纹计算
 │   ├── main.js              主进程:窗口、主机持久化、ssh2 连接、SFTP、端口转发、指纹校验
 │   ├── preload.js           contextBridge 安全桥接,暴露 window.sshBridge
 │   ├── renderer/
@@ -46,7 +49,7 @@ ssh/
 │   │   ├── styles.css       样式(深色主题,CSS 变量定义在 :root)
 │   │   └── renderer.js      界面逻辑:主机列表、终端标签、SFTP、隧道、快捷键
 │   └── lib/                 校验 / 错误处理 / 日志模块(尚未接入,见下文)
-├── test/cli.test.js         命令行单元测试
+├── test/                    cli / mcp 测试与模拟 SSH 服务器
 ├── docs/screenshot.png      README 截图
 ├── package.json
 ├── README.md
@@ -62,6 +65,7 @@ ssh/
 - **弹窗栈**:所有弹窗通过 `openOverlay` / `closeOverlay` 管理,Esc 只关闭最上层并走它的取消逻辑。需要确认时用 `confirmDialog()`,不要用系统 `confirm` / `alert`。
 - **快捷键**:应用级快捷键集中在 `isAppShortcut()`,终端的 `attachCustomKeyEventHandler` 会把这些键让给应用。新增快捷键时注意不要占用终端常用键(如 `Ctrl+R`、`Ctrl+W`、`Ctrl+B`)。
 - **命令行入口**:主进程启动时先用 `src/cli.js` 解析参数。`list` / `--help` / `--version` 打印后直接退出,不建窗口;连接目标会先校验,再通过 `requestSingleInstanceLock` 转交给已运行的实例(`second-instance`)。要打开的会话排进队列,等渲染进程发出 `cli:ready` 后以 `cli:open` 事件投递,渲染进程调用已有的 `connectHost()` 打开标签。
+- **MCP 服务**:`ssh-studio mcp` 不建窗口、不占单实例锁,在 Electron 里跑是为了用 `safeStorage` 解密密码;`src/mcp.js` 本身不依赖 Electron,主机列表和指纹通过参数注入,测试里直接用。stdout 只能写 MCP 协议,日志一律写 stderr。权限检查都在 `findHost(name, action)` 里,新增工具时务必传入正确的 action。
 - **默认菜单已移除**(`Menu.setApplicationMenu(null)`),原因同上;`F12` 通过 `before-input-event` 单独处理。
 
 ## 新增 IPC 接口
