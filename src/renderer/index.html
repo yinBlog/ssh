@@ -17,6 +17,7 @@
       <span class="tb-title">SSH Studio</span>
     </div>
     <div class="tb-controls">
+      <button id="tb-mcp" class="tb-ai" title="让 Claude 等 AI 工具通过 MCP 使用这些主机">🤖 AI 接入</button>
       <button id="tb-min" class="tb-btn" title="最小化">&#x2014;</button>
       <button id="tb-max" class="tb-btn" title="最大化">&#x2610;</button>
       <button id="tb-close" class="tb-btn tb-close" title="关闭">&#x2715;</button>
@@ -138,6 +139,17 @@
           </label>
         </div>
 
+        <label class="mcp-field">AI 权限(MCP)
+          <select id="f-mcp">
+            <option value="off">关闭 · AI 看不到这台主机</option>
+            <option value="read">只读 · 浏览目录、读取文件</option>
+            <option value="write">读写 · 还可写入 / 覆盖文件</option>
+            <option value="exec">执行命令 · 还可执行命令(拦截高危命令)</option>
+            <option value="full">完全控制 · 执行任意命令,不拦截</option>
+          </select>
+        </label>
+        <div id="mcp-warn" class="mcp-warn hidden"></div>
+
         <div id="form-error" class="form-error"></div>
 
         <div class="modal-actions">
@@ -220,6 +232,52 @@
       <ul id="fm-list"></ul>
       <div id="fm-spinner" class="fm-spinner"></div>
       <div id="fm-status" class="fm-status"></div>
+    </div>
+  </div>
+
+  <!-- AI 接入(MCP)说明 -->
+  <div id="mcp-modal" class="overlay hidden" data-backdrop-close>
+    <div class="modal-box wide mcp-box">
+      <h2>AI 接入(MCP) <small>让 Claude 等 AI 工具使用这里保存的主机</small></h2>
+
+      <div class="mcp-step">
+        <div class="mcp-step-title"><b>1</b> 给主机设置 AI 权限</div>
+        <p>编辑主机,把「AI 权限(MCP)」从「关闭」改为需要的等级。生产机建议最多给「只读」。</p>
+        <ul id="mcp-hosts" class="mcp-hosts"></ul>
+      </div>
+
+      <div class="mcp-step">
+        <div class="mcp-step-title"><b>2</b> 在界面里连接一次,确认主机指纹</div>
+        <p>AI 只能连接已确认过指纹、并且保存了密码或私钥的主机。</p>
+      </div>
+
+      <div class="mcp-step">
+        <div class="mcp-step-title"><b>3</b> 配置到 AI 工具 <span class="mcp-hint">路径已按本机自动填好</span></div>
+        <div class="mcp-tabs">
+          <button type="button" class="mcp-tab active" data-mcp-tab="code">Claude Code</button>
+          <button type="button" class="mcp-tab" data-mcp-tab="desktop">Claude Desktop</button>
+        </div>
+        <div class="mcp-pane" data-mcp-pane="code">
+          <p>在终端里运行:</p>
+          <div class="mcp-code"><pre id="mcp-code-cmd"></pre><button type="button" class="mcp-copy" data-copy="mcp-code-cmd">复制</button></div>
+          <p class="mcp-hint">运行 <code>claude mcp list</code> 可以确认已经连上。</p>
+        </div>
+        <div class="mcp-pane hidden" data-mcp-pane="desktop">
+          <p>把下面内容合并到 <code id="mcp-desktop-path"></code>,然后重启 Claude Desktop:</p>
+          <div class="mcp-code"><pre id="mcp-desktop-json"></pre><button type="button" class="mcp-copy" data-copy="mcp-desktop-json">复制</button></div>
+          <p class="mcp-hint">文件里已有 <code>mcpServers</code> 时,只把 <code>"ssh-studio"</code> 这一项加进去。</p>
+          <button type="button" id="mcp-open-desktop" class="mcp-link">打开配置文件所在位置</button>
+        </div>
+      </div>
+
+      <div class="mcp-note">
+        ⚠ AI 的每次调用都记录在 <code id="mcp-audit"></code>。「执行命令」等级会拦截 rm -rf、关机等高危命令,但拦截规则不是沙箱,真正的边界是权限等级。
+        <button type="button" id="mcp-open-data" class="mcp-link">打开数据目录</button>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="mcp-close" class="primary">知道了</button>
+      </div>
     </div>
   </div>
 

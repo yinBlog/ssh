@@ -47,6 +47,14 @@ contextBridge.exposeInMainWorld('sshBridge', {
   onStatus: (cb) => ipcRenderer.on('ssh:status', (_e, payload) => cb(payload)),
   onStats: (cb) => ipcRenderer.on('ssh:stats', (_e, payload) => cb(payload)),
 
+  // AI 接入(MCP)说明
+  mcpInfo: () => ipcRenderer.invoke('mcp:info'),
+  mcpOpen: (which) => ipcRenderer.invoke('mcp:open', which),
+
+  // 命令行入口:ssh-studio <主机> 请求打开会话
+  onCliOpen: (cb) => ipcRenderer.on('cli:open', (_e, payload) => cb(payload)),
+  cliReady: () => ipcRenderer.send('cli:ready'),
+
   // 主机指纹确认
   onHostKey: (cb) => ipcRenderer.on('ssh:hostkey', (_e, payload) => cb(payload)),
   hostKeyReply: (reqId, accept) => ipcRenderer.send('ssh:hostkey-reply', { reqId, accept }),

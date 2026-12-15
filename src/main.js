@@ -1,11 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
-const crypto = require('crypto');
 const { Client } = require('ssh2');
+const cli = require('./cli');
+const { fingerprintOf, hostKeyId, buildConnectConfig } = require('./ssh-auth');
 
 // ---------------------------------------------------------------------------
 // 连接前 TCP 预检:先确认目标 host:port 可达,避免把网络问题
@@ -83,9 +84,6 @@ function loadKnownHosts() {
 }
 function saveKnownHosts(map) {
   fs.writeFileSync(knownHostsFile(), JSON.stringify(map, null, 2), 'utf8');
-}
-function fingerprintOf(keyBuf) {
-  return `SHA256:${crypto.createHash('sha256').update(keyBuf).digest('base64').replace(/=+$/, '')}`;
 }
 
 // 主机指纹需要用户确认时,向渲染进程发起询问并等待回应
@@ -168,6 +166,9 @@ function createWindow() {
     },
   });
 
+  // 页面(重新)加载期间暂停投递命令行请求,等渲染进程再次发出 cli:ready
+  rendererReady = false;
+  mainWindow.webContents.on('did-start-loading', () => { rendererReady = false; });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // 仅在 `npm run dev`(--dev)或设置 SSH_STUDIO_DEVTOOLS=1 时自动打开开发者工具
   if (process.argv.includes('--dev') || process.env.SSH_STUDIO_DEVTOOLS === '1') {
@@ -197,19 +198,134 @@ ipcMain.on('win:maximize', () => {
 });
 ipcMain.on('win:close', () => mainWindow && mainWindow.close());
 
-app.whenReady().then(() => {
-  // 去掉 Electron 默认菜单:它的隐藏快捷键(Ctrl+R 重载、Ctrl+W 关闭窗口、Ctrl+= 缩放等)
-  // 会抢走终端里常用的按键(如 bash 的 Ctrl+R 反向搜索、Ctrl+W 删除单词)。
-  // macOS 保留一个最小的编辑菜单,保证输入框里的复制粘贴可用。
-  Menu.setApplicationMenu(process.platform === 'darwin'
-    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
-    : null);
-  statsIntervalMs = loadSettings().statsInterval || 5000;
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+// ---------------------------------------------------------------------------
+// 命令行入口:ssh-studio list / ssh-studio <主机> 等(解析逻辑见 src/cli.js)
+// ---------------------------------------------------------------------------
+if (process.env.SSH_STUDIO_USER_DATA) app.setPath('userData', process.env.SSH_STUDIO_USER_DATA);
+
+// 待渲染进程就绪后打开的会话(主机配置已含解密后的凭据)
+const cliQueue = [];
+let rendererReady = false;
+
+// 取出用户参数:打包后为 `ssh-studio.exe args`;开发态为 `electron [开关] <应用路径> args`,
+// 应用路径之前的都是给 Electron 的开关
+function userArgs(argv) {
+  if (!process.defaultApp) return argv.slice(1);
+  const i = argv.findIndex((a, k) => k > 0 && !a.startsWith('-'));
+  return i < 0 ? [] : argv.slice(i + 1);
+}
+
+function cliExit(code, text, toErr = false) {
+  if (text) (toErr ? process.stderr : process.stdout).write(text);
+  app.exit(code);
+}
+
+let cliOpts;
+try {
+  cliOpts = cli.parseArgs(userArgs(process.argv));
+} catch (e) {
+  if (!(e instanceof cli.CliError)) throw e;
+  cliOpts = null;
+  cliExit(1, `ssh-studio: ${e.message}\n`, true);
+}
+
+if (cliOpts) {
+  const rawHosts = () => cli.readHostsFile(hostsFile());
+  if (cliOpts.command === 'help') cliExit(0, cli.HELP);
+  else if (cliOpts.command === 'version') cliExit(0, `${app.getVersion()}\n`);
+  else if (cliOpts.command === 'list') cliExit(0, cli.formatList(rawHosts(), cliOpts.json));
+  else if (cliOpts.command === 'mcp') startMcp(cliOpts);
+  else {
+    let ok = true;
+    if (cliOpts.command === 'connect') {
+      try { cli.resolveTarget(cliOpts, rawHosts()); } catch (e) {
+        if (!(e instanceof cli.CliError)) throw e;
+        ok = false;
+        cliExit(1, `ssh-studio: ${e.message}\n`, true);
+      }
+    }
+    // 单实例:应用已在运行时把参数交给它,在已有窗口中新开标签
+    if (ok && !app.requestSingleInstanceLock({ cli: cliOpts })) {
+      ok = false;
+      cliExit(0);
+    }
+    if (ok) {
+      if (cliOpts.command === 'connect') queueCliOpen(cliOpts);
+      startGui();
+    }
+  }
+}
+
+function queueCliOpen(opts) {
+  // 解密已保存凭据需要在 app ready 之后
+  app.whenReady().then(() => {
+    try {
+      const { host } = cli.resolveTarget(opts, loadHosts());
+      cliQueue.push({ host });
+    } catch (e) {
+      // 运行期间主机列表可能已变化
+      cliQueue.push({ error: e.message });
+    }
+    flushCliQueue();
   });
+}
+
+function flushCliQueue() {
+  if (!rendererReady || !mainWindow || mainWindow.isDestroyed()) return;
+  while (cliQueue.length) send('cli:open', cliQueue.shift());
+}
+
+ipcMain.on('cli:ready', () => { rendererReady = true; flushCliQueue(); });
+
+app.on('second-instance', (_e, argv, _cwd, data) => {
+  let opts = data && data.cli;
+  if (!opts) { try { opts = cli.parseArgs(userArgs(argv)); } catch { opts = null; } }
+  if (opts && opts.command === 'connect') queueCliOpen(opts);
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    app.whenReady().then(() => { if (!mainWindow || mainWindow.isDestroyed()) createWindow(); });
+  } else {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
 });
+
+// MCP 服务:不建窗口、不占单实例锁(可与界面同时运行),stdio 上跑协议。
+// 运行在 Electron 里是为了用 safeStorage 解密已保存的密码。
+function startMcp(opts) {
+  if (process.platform === 'darwin' && app.dock) app.dock.hide();
+  app.disableHardwareAcceleration(); // 不需要渲染,也避免无显示器环境下的 GPU 报错
+  app.whenReady().then(async () => {
+    // 延迟加载:只有 mcp 模式才需要 MCP SDK
+    const { runStdio, auditPath } = require('./mcp');
+    await runStdio({
+      loadHosts,
+      loadKnownHosts,
+      version: app.getVersion(),
+      maxLevel: opts.maxLevel,
+      auditFile: auditPath(app.getPath('userData')),
+    }, { onClose: () => app.exit(0) });
+  }).catch((err) => {
+    process.stderr.write(`ssh-studio: MCP 服务启动失败:${err.stack || err.message}\n`);
+    app.exit(1);
+  });
+}
+
+function startGui() {
+  app.whenReady().then(() => {
+    // 去掉 Electron 默认菜单:它的隐藏快捷键(Ctrl+R 重载、Ctrl+W 关闭窗口、Ctrl+= 缩放等)
+    // 会抢走终端里常用的按键(如 bash 的 Ctrl+R 反向搜索、Ctrl+W 删除单词)。
+    // macOS 保留一个最小的编辑菜单,保证输入框里的复制粘贴可用。
+    Menu.setApplicationMenu(process.platform === 'darwin'
+      ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
+      : null);
+    statsIntervalMs = loadSettings().statsInterval || 5000;
+    createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+}
 
 app.on('window-all-closed', () => {
   // 关闭所有 SSH 会话
@@ -243,6 +359,53 @@ ipcMain.handle('hosts:delete', (_e, id) => {
   const hosts = loadHosts().filter((h) => h.id !== id);
   saveHosts(hosts);
   return hosts;
+});
+
+// ---------------------------------------------------------------------------
+// IPC:AI 接入(MCP)说明——按本机实际路径生成 Claude Code / Claude Desktop 配置
+// ---------------------------------------------------------------------------
+function mcpLaunch() {
+  // 开发态:electron <应用目录> mcp;打包后:ssh-studio.exe mcp
+  return { command: process.execPath, args: process.defaultApp ? [app.getAppPath(), 'mcp'] : ['mcp'] };
+}
+
+function claudeDesktopConfigPath() {
+  const home = app.getPath('home');
+  if (process.platform === 'win32') return path.join(app.getPath('appData'), 'Claude', 'claude_desktop_config.json');
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  return path.join(app.getPath('appData'), 'Claude', 'claude_desktop_config.json');
+}
+
+// 命令行参数加引号:Windows 用双引号,其余用单引号
+function shellArg(s) {
+  if (/^[\w@%+=:,./\\-]+$/.test(s)) return s;
+  return process.platform === 'win32' ? `"${s.replace(/"/g, '\\"')}"` : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+ipcMain.handle('mcp:info', () => {
+  const { command, args } = mcpLaunch();
+  return {
+    command,
+    args,
+    claudeCode: `claude mcp add --scope user ssh-studio -- ${[command, ...args].map(shellArg).join(' ')}`,
+    desktopJson: JSON.stringify({ mcpServers: { 'ssh-studio': { command, args } } }, null, 2),
+    desktopConfigPath: claudeDesktopConfigPath(),
+    userData: app.getPath('userData'),
+    auditLog: path.join(app.getPath('userData'), 'mcp-audit.log'),
+    platform: process.platform,
+  };
+});
+
+ipcMain.handle('mcp:open', (_e, which) => {
+  if (which === 'data') return shell.openPath(app.getPath('userData'));
+  if (which === 'desktop-config') {
+    const file = claudeDesktopConfigPath();
+    if (fs.existsSync(file)) { shell.showItemInFolder(file); return ''; }
+    const dir = path.dirname(file);
+    if (fs.existsSync(dir)) return shell.openPath(dir);
+    return `没有找到 ${dir},请确认已安装 Claude Desktop`;
+  }
+  return '未知目标';
 });
 
 // 设置:读取 / 更新(更新采集间隔后立即对所有会话生效并持久化)
@@ -287,52 +450,32 @@ ipcMain.handle('ssh:connect', async (_e, cfg) => {
   const conn = new Client();
   pendingConns.set(sessionId, conn);
 
-  const auth = {
-    host: cfg.host,
-    port,
-    username: cfg.username,
-    readyTimeout: 20000,
-    keepaliveInterval: 15000,
-    // 主机指纹校验(TOFU):首次记录,变更时弹窗警告
-    hostVerifier: (key, verify) => {
-      const fp = fingerprintOf(key);
-      const hostId = `${cfg.host}:${port}`;
-      const known = loadKnownHosts();
-      if (known[hostId] === fp) return verify(true);
-      askHostKey({ sessionId, hostId, fingerprint: fp, type: known[hostId] ? 'changed' : 'new' })
-        .then((accept) => {
-          if (accept) {
-            known[hostId] = fp;
-            saveKnownHosts(known);
-            verify(true);
-          } else {
-            verify(false);
-          }
-        });
-    },
+  // 主机指纹校验(TOFU):首次记录,变更时弹窗警告
+  const hostVerifier = (key, verify) => {
+    const fp = fingerprintOf(key);
+    const hostId = hostKeyId(cfg.host, port);
+    const known = loadKnownHosts();
+    if (known[hostId] === fp) return verify(true);
+    askHostKey({ sessionId, hostId, fingerprint: fp, type: known[hostId] ? 'changed' : 'new' })
+      .then((accept) => {
+        if (accept) {
+          known[hostId] = fp;
+          saveKnownHosts(known);
+          verify(true);
+        } else {
+          verify(false);
+        }
+      });
   };
 
-  // 认证方式:密钥优先,其次密码;两者可同时提供
-  if (cfg.privateKeyPath) {
-    try {
-      auth.privateKey = fs.readFileSync(cfg.privateKeyPath);
-      if (cfg.passphrase) auth.passphrase = cfg.passphrase;
-    } catch (err) {
-      // 读取私钥失败,稍后立即报错
-      setImmediate(() =>
-        send('ssh:status', { sessionId, status: 'error', message: `读取私钥失败: ${err.message}` })
-      );
-      return { sessionId };
-    }
-  }
-  if (cfg.password) auth.password = cfg.password;
-
-  // 支持需要 keyboard-interactive 的服务器(用密码应答)
-  if (cfg.password) {
-    auth.tryKeyboard = true;
-    conn.on('keyboard-interactive', (_name, _instr, _lang, _prompts, finish) => {
-      finish([cfg.password]);
-    });
+  let auth;
+  try {
+    auth = buildConnectConfig(conn, { ...cfg, port }, { hostVerifier });
+  } catch (err) {
+    // 读取私钥失败,稍后立即报错
+    pendingConns.delete(sessionId);
+    setImmediate(() => send('ssh:status', { sessionId, status: 'error', message: err.message }));
+    return { sessionId };
   }
 
   conn.on('ready', () => {

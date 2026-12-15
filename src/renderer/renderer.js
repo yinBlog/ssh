@@ -148,6 +148,16 @@ const hostListEl = $('host-list');
 const searchEl = $('host-search');
 
 const hostLabel = (h) => h.name || h.host;
+
+// AI 权限(MCP)等级:与 src/mcp-policy.js 的 LEVELS 保持一致
+const MCP_LEVELS = {
+  off: { label: '关闭', short: '', warn: '' },
+  read: { label: '只读', short: 'AI 只读', warn: 'AI 可以浏览目录、读取这台主机上的文件(包括配置文件中的敏感信息)。' },
+  write: { label: '读写', short: 'AI 读写', warn: 'AI 可以读取,并写入 / 覆盖这台主机上的文件。' },
+  exec: { label: '执行命令', short: '⚠ AI 执行', warn: '⚠ AI 可以在这台主机上执行命令。rm -rf、格式化、关机等高危命令会被拦截,但拦截规则无法覆盖所有破坏性操作。' },
+  full: { label: '完全控制', short: '⚠ AI 完全', warn: '⚠ 危险:AI 可以在这台主机上执行任意命令,包括删除数据、关机等高危操作,不做拦截。只建议用于可随时重建的测试机。' },
+};
+const mcpLevelOf = (h) => (MCP_LEVELS[h && h.mcpLevel] ? h.mcpLevel : 'off');
 const hostAddr = (h) => `${h.username}@${h.host}${Number(h.port) && Number(h.port) !== 22 ? `:${h.port}` : ''}`;
 
 // 某主机当前打开的标签状态:用于侧栏显示在线指示
@@ -196,6 +206,7 @@ function renderHosts() {
     li.innerHTML = `
       <span class="h-dot"></span>
       <span class="h-text"><span class="name"></span><span class="addr"></span></span>
+      <span class="h-ai"></span>
       <span class="h-badge"></span>
       <span class="actions">
         <button data-act="connect" title="连接">▶</button>
@@ -204,6 +215,14 @@ function renderHosts() {
     li.querySelector('.name').textContent = hostLabel(h);
     li.querySelector('.addr').textContent = hostAddr(h);
     li.title = `${hostAddr(h)}\n双击连接 · 右键更多操作`;
+    const lvl = mcpLevelOf(h);
+    const ai = li.querySelector('.h-ai');
+    if (lvl === 'off') ai.remove();
+    else {
+      ai.textContent = MCP_LEVELS[lvl].short;
+      ai.classList.add(`lvl-${lvl}`);
+      ai.title = `AI 权限:${MCP_LEVELS[lvl].label}\n${MCP_LEVELS[lvl].warn}`;
+    }
     const badge = li.querySelector('.h-badge');
     if (st.open > 1) badge.textContent = String(st.open);
 
@@ -388,6 +407,8 @@ function openHostModal(host) {
   $('f-password').value = host?.password || '';
   $('f-keypath').value = host?.privateKeyPath || '';
   $('f-passphrase').value = host?.passphrase || '';
+  $('f-mcp').value = mcpLevelOf(host);
+  renderMcpWarn();
   ['f-password', 'f-passphrase'].forEach((id) => { $(id).type = 'password'; });
   document.querySelectorAll('.pw-eye').forEach((b) => b.classList.remove('on'));
   setAuthMode(host?.privateKeyPath ? 'key' : 'password');
@@ -401,6 +422,16 @@ function openHostModal(host) {
   openOverlay(modal, closeHostModal);
   setTimeout(() => $('f-host').focus(), 0);
 }
+function renderMcpWarn() {
+  const lvl = $('f-mcp').value;
+  const el = $('mcp-warn');
+  el.className = `mcp-warn lvl-${lvl}`;
+  el.textContent = MCP_LEVELS[lvl].warn;
+  el.classList.toggle('hidden', lvl === 'off');
+  $('f-mcp').className = `lvl-${lvl}`;
+}
+$('f-mcp').addEventListener('change', renderMcpWarn);
+
 function closeHostModal() { closeOverlay(modal); }
 
 $('btn-new').addEventListener('click', () => openHostModal(null));
@@ -418,6 +449,7 @@ function readHostForm() {
     password: $('f-password').value,
     privateKeyPath: $('f-keypath').value.trim(),
     passphrase: $('f-passphrase').value,
+    mcpLevel: $('f-mcp').value,
   };
   if (!host.host) { formError('请填写主机地址', 'f-host'); return null; }
   if (/\s/.test(host.host)) { formError('主机地址不能包含空格', 'f-host'); return null; }
@@ -431,6 +463,18 @@ function readHostForm() {
 async function saveHostForm(andConnect) {
   const host = readHostForm();
   if (!host) return;
+  // 把 AI 权限提升到「执行命令」或「完全控制」时再确认一次
+  const prev = host.id ? mcpLevelOf(hosts.find((h) => h.id === host.id)) : 'off';
+  const risky = ['exec', 'full'];
+  if (risky.includes(host.mcpLevel) && risky.indexOf(host.mcpLevel) > risky.indexOf(prev)) {
+    const ok = await confirmDialog({
+      title: `允许 AI ${MCP_LEVELS[host.mcpLevel].label}?`,
+      message: `${MCP_LEVELS[host.mcpLevel].warn}\n\n主机:${host.username}@${host.host}:${host.port}\n所有 AI 调用都会记录在数据目录的 mcp-audit.log 中。`,
+      okText: `允许${MCP_LEVELS[host.mcpLevel].label}`,
+      danger: true,
+    });
+    if (!ok) return;
+  }
   const saved = await api.saveHost(host);
   closeHostModal();
   await refreshHosts();
@@ -1315,6 +1359,73 @@ api.onWinState(({ maximized }) => {
   b.title = maximized ? '还原' : '最大化';
 });
 
+// ---------------------------------------------------------------------------
+// AI 接入(MCP)说明面板
+// ---------------------------------------------------------------------------
+const mcpModal = $('mcp-modal');
+
+function renderMcpHosts() {
+  const ul = $('mcp-hosts');
+  ul.innerHTML = '';
+  const open = hosts.filter((h) => mcpLevelOf(h) !== 'off');
+  if (!open.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = '目前没有对 AI 开放的主机,AI 连上后也看不到任何主机。';
+    ul.appendChild(li);
+    return;
+  }
+  for (const h of open) {
+    const lvl = mcpLevelOf(h);
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = hostLabel(h);
+    const tag = document.createElement('span');
+    tag.className = `h-ai lvl-${lvl}`;
+    tag.textContent = MCP_LEVELS[lvl].short;
+    tag.title = MCP_LEVELS[lvl].warn;
+    li.append(name, tag);
+    if (!h.password && !h.privateKeyPath) {
+      const miss = document.createElement('span');
+      miss.className = 'mcp-hint';
+      miss.textContent = '未保存凭据';
+      li.appendChild(miss);
+    }
+    ul.appendChild(li);
+  }
+}
+
+function setMcpTab(which) {
+  document.querySelectorAll('.mcp-tab').forEach((b) => b.classList.toggle('active', b.dataset.mcpTab === which));
+  document.querySelectorAll('.mcp-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.mcpPane !== which));
+}
+
+async function openMcpGuide() {
+  const info = await api.mcpInfo();
+  $('mcp-code-cmd').textContent = info.claudeCode;
+  $('mcp-desktop-json').textContent = info.desktopJson;
+  $('mcp-desktop-path').textContent = info.desktopConfigPath;
+  $('mcp-audit').textContent = info.auditLog;
+  renderMcpHosts();
+  openOverlay(mcpModal);
+}
+
+$('tb-mcp').addEventListener('click', openMcpGuide);
+$('mcp-close').addEventListener('click', () => closeOverlay(mcpModal));
+document.querySelectorAll('.mcp-tab').forEach((b) => b.addEventListener('click', () => setMcpTab(b.dataset.mcpTab)));
+document.querySelectorAll('.mcp-copy').forEach((b) => b.addEventListener('click', () => {
+  api.clipboardWrite($(b.dataset.copy).textContent);
+  b.textContent = '已复制';
+  b.classList.add('done');
+  setTimeout(() => { b.textContent = '复制'; b.classList.remove('done'); }, 1500);
+}));
+const mcpOpen = async (which) => {
+  const err = await api.mcpOpen(which);
+  if (err) toast(err, true);
+};
+$('mcp-open-desktop').addEventListener('click', () => mcpOpen('desktop-config'));
+$('mcp-open-data').addEventListener('click', () => mcpOpen('data'));
+
 // 初始化
 (async () => {
   const settings = await api.getSettings();
@@ -1322,4 +1433,11 @@ api.onWinState(({ maximized }) => {
   if (Number(settings.fontSize)) fontSize = Number(settings.fontSize);
   updateEmptyState();
   await refreshHosts();
+  // 命令行入口(ssh-studio <主机>):主进程在渲染进程就绪后投递要打开的会话
+  api.onCliOpen(({ host, error }) => {
+    if (error) { toast(error, true); return; }
+    if (host.id) selectHost(host.id);
+    connectHost(host);
+  });
+  api.cliReady();
 })();

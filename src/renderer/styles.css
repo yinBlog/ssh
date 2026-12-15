@@ -411,6 +411,34 @@ body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: no
 }
 #host-form input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255,107,139,.15); }
 .form-error { color: var(--danger); font-size: 12px; min-height: 16px; }
+
+/* AI 权限(MCP):选择框与警告 */
+#host-form select {
+  display: block; width: 100%; margin-top: 6px; padding: 9px 12px;
+  background: var(--bg); border: 1px solid var(--border-strong);
+  border-radius: 9px; color: var(--text); font-size: 13.5px; cursor: pointer;
+}
+#host-form select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(108, 140, 255, .18); }
+#host-form select.lvl-write { border-color: rgba(87,201,228,.55); }
+#host-form select.lvl-exec { border-color: rgba(245,196,81,.7); }
+#host-form select.lvl-full { border-color: rgba(255,107,139,.75); }
+.mcp-warn {
+  margin: -4px 0 12px; padding: 8px 10px; border-radius: 9px; font-size: 12px; line-height: 1.55;
+  border: 1px solid transparent;
+}
+.mcp-warn.lvl-read, .mcp-warn.lvl-write { color: var(--muted); background: rgba(108,140,255,.08); border-color: rgba(108,140,255,.2); }
+.mcp-warn.lvl-exec { color: var(--warn); background: rgba(245,196,81,.08); border-color: rgba(245,196,81,.35); }
+.mcp-warn.lvl-full { color: var(--danger); background: rgba(255,107,139,.08); border-color: rgba(255,107,139,.4); font-weight: 600; }
+
+/* 侧栏:主机的 AI 权限标识 */
+.h-ai {
+  flex: none; font-size: 10px; line-height: 1.5; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--border-strong); color: var(--muted); white-space: nowrap;
+}
+.h-ai.lvl-read { color: var(--accent); border-color: rgba(108,140,255,.4); }
+.h-ai.lvl-write { color: var(--accent-2); border-color: rgba(87,201,228,.45); }
+.h-ai.lvl-exec { color: var(--warn); border-color: rgba(245,196,81,.55); background: rgba(245,196,81,.08); }
+.h-ai.lvl-full { color: #fff; border-color: var(--danger); background: rgba(255,107,139,.85); }
 .pw-wrap { position: relative; display: block; }
 .pw-wrap input { padding-right: 40px !important; }
 .pw-eye {
@@ -605,3 +633,51 @@ body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: no
   font-family: "Cascadia Code", Consolas, monospace;
 }
 .fm-status.err { color: var(--danger); }
+
+/* ============================ AI 接入(MCP)说明 ============================ */
+.tb-ai {
+  -webkit-app-region: no-drag;
+  align-self: center; margin-right: 8px; height: 24px; padding: 0 10px;
+  border: 1px solid var(--border-strong); border-radius: 7px;
+  background: var(--grad-soft); color: var(--text); font-size: 12px; cursor: pointer;
+}
+.tb-ai:hover { border-color: var(--accent); }
+.mcp-box { width: 680px; max-height: calc(100vh - 80px); overflow-y: auto; }
+.mcp-box h2 small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.mcp-box p { margin: 4px 0 8px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+.mcp-box code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: var(--accent-2); word-break: break-all; }
+.mcp-step { margin-bottom: 14px; }
+.mcp-step-title { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.mcp-step-title b {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 50%; background: var(--grad); color: #0b0e16; font-size: 11.5px;
+}
+.mcp-hint { font-size: 11.5px !important; color: var(--faint) !important; font-weight: 400; }
+.mcp-hosts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.mcp-hosts li { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 4px 3px 9px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
+.mcp-hosts li.empty { color: var(--warn); padding: 4px 9px; }
+.mcp-tabs { display: flex; gap: 6px; margin: 8px 0; }
+.mcp-tab {
+  padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--bg); color: var(--muted); font-size: 12.5px; cursor: pointer;
+}
+.mcp-tab.active { color: var(--text); border-color: var(--accent); background: rgba(108,140,255,.12); }
+.mcp-code { position: relative; }
+.mcp-code pre {
+  margin: 0; padding: 10px 70px 10px 12px; border-radius: 9px;
+  background: var(--bg); border: 1px solid var(--border-strong);
+  font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-all; color: var(--text); user-select: text;
+}
+.mcp-copy {
+  position: absolute; top: 7px; right: 7px; padding: 3px 10px; border-radius: 6px;
+  border: 1px solid var(--border-strong); background: var(--elevated); color: var(--text); font-size: 11.5px; cursor: pointer;
+}
+.mcp-copy:hover { border-color: var(--accent); }
+.mcp-copy.done { color: var(--ok); border-color: var(--ok); }
+.mcp-link { border: none; background: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0; }
+.mcp-link:hover { text-decoration: underline; }
+.mcp-note {
+  font-size: 12px; line-height: 1.6; color: var(--warn); padding: 8px 10px; border-radius: 9px;
+  background: rgba(245,196,81,.07); border: 1px solid rgba(245,196,81,.3);
+}
